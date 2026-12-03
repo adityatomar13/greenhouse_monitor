@@ -4,7 +4,7 @@ services:
     name: greenhouse_monitor
     runtime: python
     plan: free
-    regionn: oregon
+    region: oregon
     buildCommand: pip install -r requirements.txt && python ml/train_models.py
     startCommand: gunicorn backend.app:app --workers 1 --threads 4 --timeout 120 --bind 0.0.0.0:$PORT
     healthCheckPath: /health
