@@ -1,4 +1,4 @@
-# Server Room Monitor: Wi-Fi + ML + Render dashboard
+# Green house Monitor: Wi-Fi + ML + Render dashboard
 
 ESP32 posts temperature and humidity over HTTPS to a Flask app. The app stores the data, pulls outside
 weather from Open-Meteo, runs **linear regression** (temperature change in the next 15 min) and
