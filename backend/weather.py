@@ -59,12 +59,9 @@ def get_weather(force=False):
             except Exception:
                 pass
             return data
-     except Exception as e:
-    print("WEATHER ERROR:", repr(e))
-
-    _cache["fetched"] = time.time() - config.WEATHER_TTL_S + 60
-
-    if _cache["data"] is not None:
-        _cache["data"]["stale"] = True
-
-    return _cache["data"]
+            except Exception:
+            _cache["fetched"] = time.time() - config.WEATHER_TTL_S + 60  # retry in about 1 minute
+            if _cache["data"] is not None:
+                _cache["data"]["stale"] = True
+            return _cache["data"]
+    
