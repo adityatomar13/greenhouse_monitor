@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Model · Server Room Monitor{% endblock %}
+{% block content %}
+<section class="card wide">
+  <h2>How the models work</h2>
+  <p><b>Linear regression</b> predicts how much the room temperature will change over the next 15 minutes.
+     <b>Logistic regression</b> estimates the probability that the room will cross
+     {{ '%.0f' % cfg.TEMP_WARN_HIGH }} °C within 15 minutes. Both use the current temperature, humidity, dew point,
+     the temperature trend over the last 5 and 15 minutes, the outside weather, and the time of day.
+     The models only add an early warning; the fixed thresholds always apply.</p>
+  <p class="note">The models are trained on <b>synthetic</b> data from a simulated server room. Scores on synthetic data
+     are optimistic. Real logged data from your room will be harder.</p>
+</section>
+
+{% if m %}
+<section class="card wide">
+  <h2>Results on the held-out test period</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Linear regression (15 min ahead)</th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td>MAE</td><td>{{ '%.3f' % m.linear.mae }} °C</td></tr>
+      <tr><td>RMSE</td><td>{{ '%.3f' % m.linear.rmse }} °C</td></tr>
+      <tr><td>R²</td><td>{{ '%.3f' % m.linear.r2 }}</td></tr>
+      <tr><td>Baseline "no change" MAE</td><td>{{ '%.3f' % m.linear.baseline_persistence_mae }} °C</td></tr>
+      <tr><td>Baseline "keep trending" MAE</td><td>{{ '%.3f' % m.linear.baseline_trend_mae }} °C</td></tr>
+      {% if m.linear.mae_during_failures is defined %}
+      <tr><td>MAE during cooling problems / baseline</td><td>{{ '%.3f' % m.linear.mae_during_failures }} / {{ '%.3f' % m.linear.baseline_persistence_mae_during_failures }} °C</td></tr>
+      {% endif %}
+    </tbody></table></div>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Logistic regression (overheat in 15 min)</th><th>Model</th><th>Rate-of-rise rule</th></tr></thead>
+    <tbody>
+      <tr><td>Precision</td><td>{{ '%.3f' % m.logistic.precision }}</td><td>{{ '%.3f' % m.logistic.baseline_rule_precision }}</td></tr>
+      <tr><td>Recall</td><td>{{ '%.3f' % m.logistic.recall }}</td><td>{{ '%.3f' % m.logistic.baseline_rule_recall }}</td></tr>
+      <tr><td>F1</td><td>{{ '%.3f' % m.logistic.f1 }}</td><td>{{ '%.3f' % m.logistic.baseline_rule_f1 }}</td></tr>
+      <tr><td>ROC-AUC / PR-AUC</td><td>{{ '%.3f' % m.logistic.roc_auc }} / {{ '%.3f' % m.logistic.pr_auc }}</td><td>-</td></tr>
+    </tbody></table></div>
+  <p class="muted">Only {{ m.logistic.positives_in_test }} of {{ '{:,}'.format(m.logistic.rows_in_test) }} test rows are true
+     "will overheat" cases, so these numbers are noisy. Trained {{ m.trained_at[:19] }} UTC on {{ '{:,}'.format(m.rows) }} rows.</p>
+</section>
+{% else %}
+<section class="card wide"><p>No trained model found. Run <code>python ml/train_models.py</code>.</p></section>
+{% endif %}
+
+<section class="grid">
+  {% for img, cap in [('case_study', 'Cooling failure case study'), ('pred_vs_actual', 'Predicted vs actual temperature'),
+                      ('residuals', 'Error vs baseline'), ('confusion', 'Confusion matrix'),
+                      ('roc_pr', 'ROC and precision-recall'), ('sigmoid', 'Logistic sigmoid'),
+                      ('coefficients', 'Feature coefficients (explainability)')] %}
+  <figure class="card {{ 'wide' if img in ('case_study', 'roc_pr', 'coefficients') else '' }}">
+    <img src="{{ url_for('static', filename='model/' + img + '.png') }}?t={{ t }}" alt="{{ cap }}" loading="lazy">
+    <figcaption>{{ cap }}</figcaption>
+  </figure>
+  {% endfor %}
+</section>
+{% endblock %}

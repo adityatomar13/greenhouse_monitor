@@ -1,0 +1,27 @@
+# Render Blueprint: New + > Blueprint > pick this repo
+services:
+  - type: web
+    name: greenhouse_monitor
+    runtime: python
+    plan: free
+    regionn: oregon
+    buildCommand: pip install -r requirements.txt && python ml/train_models.py
+    startCommand: gunicorn backend.app:app --workers 1 --threads 4 --timeout 120 --bind 0.0.0.0:$PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: API_KEY
+        generateValue: true          # Render creates a random key; copy it into firmware config.h
+      - key: DATABASE_URL
+        sync: false                  # paste your Supabase/Postgres connection string in the dashboard
+      - key: WEATHER_LAT
+        value: "28.4744"
+      - key: WEATHER_LON
+        value: "77.5040"
+      - key: DISPLAY_TZ
+        value: Asia/Kolkata
+      - key: NODE_ID
+        value: rack1
+      - key: DASHBOARD_PASSWORD
+        sync: false                  # optional: set to protect the dashboard

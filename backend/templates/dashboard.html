@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block refresh %}<meta http-equiv="refresh" content="30">{% endblock %}
+{% block content %}
+{% if not snap %}
+  <section class="card wide">
+    <h2>Waiting for data</h2>
+    <p>No readings have arrived yet. Check that the ESP32 is powered, connected to Wi-Fi, and that
+       <code>SERVER_URL</code> and <code>API_KEY</code> in the firmware match this server.</p>
+    <p class="muted">Test without hardware: <code>python tools/send_fake_data.py --url &lt;this site&gt; --key &lt;API_KEY&gt;</code></p>
+  </section>
+{% else %}
+  {% set st = snap.status %}
+  {% set L = snap.latest %}
+  {% set P = snap.pred %}
+  {% set W = snap.weather %}
+  <section class="status s{{ st.level }}">
+    <div class="badge">{{ st.name }}</div>
+    <ul>{% for r in st.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+    <div class="muted">Node <b>{{ node }}</b> &middot; last reading {{ last_seen }}{% if L.rssi %} &middot; Wi-Fi {{ L.rssi }} dBm{% endif %}</div>
+  </section>
+
+  <section class="kpis">
+    <div class="kpi"><div class="label">Temperature</div><div class="value">{{ '%.1f' % L.temp }}<small> °C</small></div></div>
+    <div class="kpi"><div class="label">Humidity</div><div class="value">{{ '%.0f' % L.rh }}<small> %</small></div></div>
+    <div class="kpi"><div class="label">Dew point</div><div class="value">{{ '%.1f' % L.dew_point }}<small> °C</small></div></div>
+    <div class="kpi"><div class="label">Outside now</div>
+      <div class="value">{% if W %}{{ '%.1f' % W.temp }}<small> °C &middot; {{ '%.0f' % W.rh }} %</small>{% else %}<small>n/a</small>{% endif %}</div></div>
+    <div class="kpi"><div class="label">Forecast +{{ P.horizon_min if P.ready else 15 }} min</div>
+      <div class="value">{% if P.ready %}{{ '%.1f' % P.temp_pred }}<small> °C ({{ '%+.1f' % P.delta }})</small>{% else %}<small>warming up</small>{% endif %}</div></div>
+    <div class="kpi"><div class="label">Overheat risk</div>
+      <div class="value">{% if P.ready %}{{ '%.0f' % (P.p_overheat * 100) }}<small> %</small>{% else %}<small>warming up</small>{% endif %}</div></div>
+  </section>
+  {% if not P.ready %}<p class="note">{{ P.message }}</p>{% elif P.message %}<p class="note">{{ P.message }}</p>{% endif %}
+
+  <section class="range">
+    Chart range:
+    {% for h in (1, 6, 24, 72) %}
+      <a class="pill {{ 'on' if hours == h else '' }}" href="?hours={{ h }}&node={{ node }}">{{ h }} h</a>
+    {% endfor %}
+  </section>
+
+  <section class="grid">
+    <figure class="card wide"><img src="{{ url_for('chart', name='temperature', hours=hours, node=node, t=t) }}" alt="Temperature chart"></figure>
+    <figure class="card wide"><img src="{{ url_for('chart', name='humidity', hours=hours, node=node, t=t) }}" alt="Humidity chart"></figure>
+    <figure class="card"><img src="{{ url_for('chart', name='envelope', node=node, t=t) }}" alt="Operating envelope"></figure>
+    <figure class="card"><img src="{{ url_for('chart', name='hourly', node=node, t=t) }}" alt="Typical day"></figure>
+    <figure class="card wide"><img src="{{ url_for('chart', name='forecast', t=t) }}" alt="Outside forecast"></figure>
+  </section>
+
+  <section class="card wide">
+    <h2>Latest readings</h2>
+    <div class="tablewrap">
+    <table>
+      <thead><tr><th>Time</th><th>Temp °C</th><th>RH %</th><th>Dew point °C</th><th>RSSI dBm</th></tr></thead>
+      <tbody>
+      {% for r in recent %}
+        <tr><td>{{ r.time }}</td><td>{{ '%.2f' % r.temp }}</td><td>{{ '%.1f' % r.rh }}</td>
+            <td>{{ '%.1f' % r.dew if r.dew is not none else '-' }}</td><td>{{ r.rssi if r.rssi is not none else '-' }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <p class="muted">Download all data for the selected range: <a href="{{ url_for('export_csv', hours=hours, node=node) }}">CSV</a></p>
+  </section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.env
+data/*.db
+ml/data/*.csv
+backend/models/*.joblib
+backend/models/metrics.json
+backend/static/model/*.png
+firmware/**/config.h
+.venv/
+venv/
