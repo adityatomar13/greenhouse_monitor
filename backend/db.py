@@ -32,6 +32,14 @@ SCHEMA = [
     )""",
 ]
 
+# Columns added later (greenhouse sensors/actuators). Added automatically to existing databases.
+NEW_COLUMNS = [
+    ("gas", "INTEGER"),        # MQ-2 level above clean-air baseline
+    ("fan_cool", "INTEGER"),   # 1 = big cooling fan on
+    ("fan_exh", "INTEGER"),    # 1 = small exhaust fan on
+    ("fire", "INTEGER"),       # 1 = fire alert active on the node
+]
+
 
 @contextmanager
 def _connect():
@@ -82,17 +90,32 @@ def execute(sql, params=()):
         return cur.rowcount
 
 
+def _migrate():
+    """Add the new columns if the table was created before they existed."""
+    if IS_PG:
+        for name, typ in NEW_COLUMNS:
+            execute(f"ALTER TABLE readings ADD COLUMN IF NOT EXISTS {name} {typ}")
+    else:
+        have = {r["name"] for r in query("PRAGMA table_info(readings)")}
+        for name, typ in NEW_COLUMNS:
+            if name not in have:
+                execute(f"ALTER TABLE readings ADD COLUMN {name} {typ}")
+
+
 def init_db():
     for stmt in SCHEMA:
         execute(stmt)
+    _migrate()
 
 
 # ---- readings -------------------------------------------------------------------------------
-def insert_reading(node_id, ts, temp, rh, dew_point, rssi=None):
+def insert_reading(node_id, ts, temp, rh, dew_point, rssi=None,
+                   gas=None, fan_cool=None, fan_exh=None, fire=None):
     return execute(
-        "INSERT INTO readings (node_id, ts, temp, rh, dew_point, rssi) VALUES (?, ?, ?, ?, ?, ?) "
+        "INSERT INTO readings (node_id, ts, temp, rh, dew_point, rssi, gas, fan_cool, fan_exh, fire) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT (node_id, ts) DO NOTHING",
-        (node_id, ts, temp, rh, dew_point, rssi),
+        (node_id, ts, temp, rh, dew_point, rssi, gas, fan_cool, fan_exh, fire),
     )
 
 
