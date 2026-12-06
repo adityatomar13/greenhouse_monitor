@@ -1,4 +1,4 @@
-F"""Server room monitor: ingest API, weather, ML prediction and a dashboard with matplotlib charts."""
+"""Greenhouse monitor: ingest API, weather, ML prediction and a dashboard with matplotlib charts."""
 import csv
 import io
 import math
@@ -18,6 +18,10 @@ db.init_db()
 _chart_cache = {}
 CHART_TTL_S = 15
 _last_prune = [0.0]
+
+# Gas level (counts above the node's clean-air baseline) that counts as "a little smoke/gas".
+# Matches GAS_LITTLE_ON in the ESP32 sketch. Override by adding GAS_WARN to config.py.
+GAS_WARN = getattr(config, "GAS_WARN", 150)
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -46,6 +50,14 @@ def assess(latest, pred, now):
     age = now - latest["ts"]
     if age > config.OFFLINE_AFTER_S:
         bump(1, f"Node silent for {_fmt_ago(age)} (possible Wi-Fi or power problem)")
+
+    # fire / smoke reported by the ESP32 (MQ-2 + rapid temperature rise)
+    if latest.get("fire"):
+        bump(2, "FIRE ALERT: rapid smoke and heat rise detected by the sensor node")
+    gas = latest.get("gas")
+    if gas is not None and gas >= GAS_WARN and not latest.get("fire"):
+        bump(1, f"Smoke/gas level {gas} is above the warning level ({GAS_WARN})")
+
     t, rh, dp = latest["temp"], latest["rh"], latest["dew_point"]
     if t > config.TEMP_CRIT_HIGH:
         bump(2, f"Temperature {t:.1f} °C is above the critical limit ({config.TEMP_CRIT_HIGH:.0f} °C)")
@@ -104,13 +116,25 @@ def _protect():
         return
     auth = request.authorization
     if not auth or auth.username != config.DASHBOARD_USER or auth.password != config.DASHBOARD_PASSWORD:
-        return Response("Login required", 401, {"WWW-Authenticate": 'Basic realm="Server room monitor"'})
+        return Response("Login required", 401, {"WWW-Authenticate": 'Basic realm="Greenhouse monitor"'})
 
 
 # ----------------------------------------------------------------------------- API
 @app.get("/health")
 def health():
     return jsonify(ok=True, model=ml_service.available())
+
+
+def _opt_int(item, key, lo, hi):
+    """Optional integer field, clamped to lo..hi. Missing or invalid -> None."""
+    v = item.get(key)
+    if v is None:
+        return None
+    try:
+        v = int(float(v))
+    except (TypeError, ValueError):
+        return None
+    return max(lo, min(hi, v))
 
 
 def _clean_reading(item, now):
@@ -132,7 +156,13 @@ def _clean_reading(item, now):
     node = str(item.get("node_id") or config.DEFAULT_NODE)[:32]
     rssi = item.get("rssi")
     rssi = int(rssi) if rssi is not None else None
-    return node, ts, temp, rh, float(dew_point(temp, rh)), rssi
+    extra = {
+        "gas": _opt_int(item, "gas", 0, 4095),
+        "fan_cool": _opt_int(item, "fan_cool", 0, 1),
+        "fan_exh": _opt_int(item, "fan_exh", 0, 1),
+        "fire": _opt_int(item, "fire", 0, 1),
+    }
+    return node, ts, temp, rh, float(dew_point(temp, rh)), rssi, extra
 
 
 @app.post("/api/ingest")
@@ -150,8 +180,8 @@ def ingest():
     now, saved = time.time(), 0
     try:
         for item in items:
-            node, ts, temp, rh, dp, rssi = _clean_reading(item, now)
-            saved += db.insert_reading(node, ts, temp, rh, dp, rssi) or 0
+            node, ts, temp, rh, dp, rssi, extra = _clean_reading(item, now)
+            saved += db.insert_reading(node, ts, temp, rh, dp, rssi, **extra) or 0
     except ValueError as e:
         return jsonify(error=str(e), saved=saved), 400
     if now - _last_prune[0] > 3600:          # delete old rows at most once an hour
@@ -175,18 +205,26 @@ def api_readings():
     return jsonify(rows)
 
 
+def _blank(v, fmt="{}"):
+    return "" if v is None else fmt.format(v)
+
+
 @app.get("/api/export.csv")
 def export_csv():
     rows = db.readings_since(_node(), time.time() - _hours() * 3600, limit=100000)
     out = io.StringIO()
     w = csv.writer(out)
-    w.writerow(["time_local", "epoch_utc", "node_id", "temp_c", "rh_pct", "dew_point_c", "rssi"])
+    w.writerow(["time_local", "epoch_utc", "node_id", "temp_c", "rh_pct", "dew_point_c", "rssi",
+                "gas", "fan_cool", "fan_exh", "fire"])
     for r in rows:
         w.writerow([_local(r["ts"]).strftime("%Y-%m-%d %H:%M:%S"), f"{r['ts']:.0f}", r["node_id"],
-                    f"{r['temp']:.2f}", f"{r['rh']:.1f}", f"{r['dew_point']:.2f}" if r["dew_point"] is not None else "",
-                    r["rssi"] if r["rssi"] is not None else ""])
+                    f"{r['temp']:.2f}", f"{r['rh']:.1f}",
+                    f"{r['dew_point']:.2f}" if r["dew_point"] is not None else "",
+                    r["rssi"] if r["rssi"] is not None else "",
+                    _blank(r.get("gas")), _blank(r.get("fan_cool")),
+                    _blank(r.get("fan_exh")), _blank(r.get("fire"))])
     return Response(out.getvalue(), mimetype="text/csv",
-                    headers={"Content-Disposition": "attachment; filename=server_room_readings.csv"})
+                    headers={"Content-Disposition": "attachment; filename=greenhouse_readings.csv"})
 
 
 # ----------------------------------------------------------------------------- charts
@@ -234,7 +272,9 @@ def dashboard():
     if snap:
         for r in db.last_n(node, 15):
             recent.append({"time": _local(r["ts"]).strftime("%H:%M:%S"), "temp": r["temp"], "rh": r["rh"],
-                           "dew": r["dew_point"], "rssi": r["rssi"]})
+                           "dew": r["dew_point"], "rssi": r["rssi"],
+                           "gas": r.get("gas"), "fan_cool": r.get("fan_cool"),
+                           "fan_exh": r.get("fan_exh"), "fire": r.get("fire")})
     return render_template("dashboard.html", snap=snap, node=node, hours=hours, recent=recent,
                            cfg=config, t=int(time.time()),
                            last_seen=_fmt_ago(snap["now"] - snap["latest"]["ts"]) if snap else None,
