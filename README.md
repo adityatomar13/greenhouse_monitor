@@ -1,110 +1,192 @@
-# Green house Monitor: Wi-Fi + ML + Render dashboard
+# Greenhouse Monitor
 
-ESP32 posts temperature and humidity over HTTPS to a Flask app. The app stores the data, pulls outside
-weather from Open-Meteo, runs **linear regression** (temperature change in the next 15 min) and
-**logistic regression** (will the room pass 27 °C within 15 min?), and shows a dashboard with
-**matplotlib charts** and a data table.
+An ESP32-connected environmental monitoring dashboard with a Flask backend, historical data storage, live weather context and machine-learning temperature warnings. The web interface is designed around the readings that matter most: current conditions, temperature and humidity trends, and recent sensor history.
 
+## Overview
+
+The ESP32 sends temperature, relative humidity and Wi-Fi signal strength to the Flask API over HTTPS. The backend validates and stores each reading, retrieves outside-weather context from Open-Meteo, and serves a responsive dashboard with two focused trend charts.
+
+```text
+ESP32
+  │ HTTPS + API key
+  ▼
+Flask API (Render)
+  ├── PostgreSQL / SQLite
+  ├── Open-Meteo weather context (cached)
+  ├── Linear regression: 15-minute temperature change
+  ├── Logistic regression: overheat probability
+  └── Dashboard · two trend charts · recent readings · CSV export
 ```
-ESP32 --HTTPS POST--> Flask on Render --> Postgres (Supabase) / SQLite
-                          |-- Open-Meteo (outside weather, cached 15 min)
-                          |-- ML models (trained at build time)
-                          +-- Dashboard: status, KPIs, 5 live charts, table, CSV, /model page
-```
 
-## What is in the folder
+## Features
+
+- Live temperature, humidity, dew-point and outside-weather KPIs.
+- Temperature history with warning/critical reference levels and the model forecast.
+- Humidity history with dew-point context.
+- Status assessment based on configured thresholds, stale readings and the model's early-warning signal.
+- Linear-regression temperature forecast and logistic-regression overheat probability.
+- Recent-reading table and CSV export for the selected time range.
+- API-key-protected ingestion endpoint and optional dashboard password.
+- SQLite for local development; PostgreSQL recommended for hosted deployment.
+- Responsive layout with light/dark appearance support.
+
+## Repository Layout
+
 | Path | Purpose |
 |---|---|
-| `firmware/level2_wifi/` | ESP32 sketch (Wi-Fi, HTTPS upload, local alarm) + `config.example.h` |
-| `backend/app.py` | Flask app: `/api/ingest`, `/api/latest`, `/api/readings`, `/api/export.csv`, dashboard, `/model` |
-| `backend/features.py` | Feature definitions shared by training and serving |
-| `backend/weather.py` | Open-Meteo client with cache |
-| `backend/ml_service.py` | Loads models and predicts from the latest readings |
-| `backend/charts.py` | Matplotlib charts (temperature, humidity, envelope, typical day, forecast) |
-| `ml/generate_synthetic_data.py` | Simulated server-room data (120 days) |
-| `ml/train_models.py` | Trains both models, writes metrics and charts |
-| `tools/send_fake_data.py` | Fake ESP32, so you can test everything without hardware |
-| `render.yaml` | Render Blueprint (build, start command, env vars) |
+| `firmware/level2_wifi/` | ESP32 firmware sketch for sensor readings, local indicators and HTTPS upload |
+| `backend/app.py` | Flask routes, ingestion API, dashboard and chart endpoints |
+| `backend/db.py` | Reading and weather data persistence |
+| `backend/features.py` | Shared feature engineering for model training and inference |
+| `backend/weather.py` | Open-Meteo client and cache |
+| `backend/ml_service.py` | Loads trained models and produces predictions |
+| `backend/charts.py` | Temperature and humidity chart generation |
+| `backend/templates/` | Dashboard and model-insights pages |
+| `backend/static/style.css` | Responsive dashboard styling |
+| `ml/generate_synthetic_data.py` | Generates simulated training data |
+| `ml/train_models.py` | Trains models and writes evaluation artifacts |
+| `tools/send_fake_data.py` | Sends simulated ESP32 readings to the API |
+| `tests/test_smoke.py` | API, dashboard and chart smoke tests |
+| `render.yaml` | Render deployment blueprint |
 
-## 1. Run it on your laptop first
+## Requirements
+
+- Python 3.11 or newer
+- An ESP32 board and the sensor/display hardware supported by the firmware you configure
+- A Wi-Fi network with 2.4 GHz support for the ESP32
+- A PostgreSQL database for persistent hosted storage (recommended)
+
+Install the Python dependencies:
+
 ```bash
-python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+python -m venv .venv
+
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+
+# macOS / Linux
+source .venv/bin/activate
+
 pip install -r requirements.txt
-python ml/train_models.py                              # creates backend/models/ and the /model charts
-
-cp .env.example .env                                   # Windows: copy .env.example .env
-# edit .env and set API_KEY (it is loaded automatically). Or set it in the shell instead:
-#   export API_KEY=change-me      (Windows PowerShell: $env:API_KEY="change-me")
-python -m backend.app                                  # http://127.0.0.1:5000
-
-# in a second terminal: fake 3 hours of data, with an AC failure at the end
-python tools/send_fake_data.py --url http://127.0.0.1:5000 --key change-me --hours 3 --failure
 ```
-Open http://127.0.0.1:5000. You should see the status badge, KPIs, charts, and the overheat risk rising.
-(Outside weather needs internet access; without it the dashboard still works with a fallback value.)
 
-## 2. Database for Render: use Postgres, not SQLite
-Render's free web service has an **ephemeral disk** and goes to sleep when idle. A SQLite file would be wiped on
-restarts and the model needs at least 5-15 minutes of history. So:
-1. Create a free Postgres database (for example on Supabase, or Render's own Postgres; check the current free-tier limits and expiry).
-2. Copy its **connection string** (`postgresql://user:password@host:5432/dbname`; Supabase may need `?sslmode=require` at the end).
-3. You will paste it into Render as `DATABASE_URL`. Tables are created automatically on first start.
+## Run Locally
 
-## 3. Deploy on Render
-1. Push this folder to a **GitHub** repo (`.gitignore` already keeps secrets and generated files out).
-2. Render dashboard: **New + > Blueprint**, pick the repo (it reads `render.yaml`). Or **New + > Web Service** and enter:
-   - Build command: `pip install -r requirements.txt && python ml/train_models.py`
-   - Start command: `gunicorn backend.app:app --workers 1 --threads 4 --timeout 120 --bind 0.0.0.0:$PORT`
-3. Environment variables:
-   - `API_KEY`: a long random string (the Blueprint generates one; copy it from Render for the firmware)
-   - `DATABASE_URL`: your Postgres connection string
-   - `WEATHER_LAT`, `WEATHER_LON`: **your location** (defaults are only an example)
-   - `DISPLAY_TZ`: e.g. `Asia/Kolkata`
-   - `DASHBOARD_PASSWORD`: optional, protects the dashboard with a login (user `admin`)
-4. Deploy. The build trains the models (about a minute). Open `https://<your-app>.onrender.com/health`: it should
-   return `{"ok": true, "model": true}`.
-5. Test the live server with fake data:
-   `python tools/send_fake_data.py --url https://<your-app>.onrender.com --key <API_KEY> --hours 2 --failure`
+1. Create a local environment file:
 
-## 4. Connect the ESP32
-1. Open `firmware/level2_wifi/`, copy `config.example.h` to `config.h`, and set Wi-Fi name/password, `SERVER_URL`, `API_KEY`, `NODE_ID`, and the sensor (`SENSOR_DHT22` or `SENSOR_SHT31`).
-2. Install the libraries listed at the top of the `.ino` file. Board: ESP32 Dev Module.
-3. Upload, open the Serial Monitor at 115200 baud. You should see `T=... RH=...` and `POST ... -> 200`.
-4. Merge any Level 1 code you want to keep (your thresholds, OLED, calibration offsets). The local alarm in this sketch keeps working without Wi-Fi.
+   ```bash
+   # Windows PowerShell
+   Copy-Item .env.example .env
 
-The first request after the Render service has been idle can take 30-60 s while it wakes up; the sketch uses a 25 s timeout and simply retries on the next cycle. Regular posting every 30 s keeps the service awake.
+   # macOS / Linux
+   cp .env.example .env
+   ```
 
-## 5. How the ML works (for your report and viva)
-- **Features:** temperature, humidity, dew point, trend over the last 5 and 15 min, outside temperature and humidity, outside minus inside, time of day (sin/cos), weekend flag.
-- **Linear regression:** predicts the change in temperature after 15 min (target = future minus current).
-- **Logistic regression:** probability that the room crosses 27 °C within 15 min. Trained only on moments when the room is still below 27 °C, so it is a true early warning. `class_weight="balanced"` handles the rarity of failures; the alert threshold is chosen on a validation set.
-- **Time-based split:** 70% train, 15% validation, 15% test, never shuffled.
-- **Baselines** are reported on the `/model` page: "no change" and "keep trending" for the forecast, and a tuned rate-of-rise rule for the warning.
-- The models are weighted sums, so the coefficients (see the coefficient chart) can later be exported to run on the ESP32.
+2. Set a private `API_KEY` in `.env`. Leave `DATABASE_URL` empty to use local SQLite. Adjust the weather coordinates and timezone if needed.
 
-## 6. Honest limitations (say these in your viva)
-- **Training data is synthetic.** Metrics on it are optimistic (ROC-AUC near 1.0 is a sign the simulation is easy, not that the model is magic). Real data from your room will be harder. Log real data, export it with the CSV button, and retrain.
-- **Few positive events in the test set** (tens of rows from a handful of simulated failures), so precision/recall are noisy.
-- **The linear forecast underestimates fast ramps.** It learns mostly from normal air-conditioning cycles, where temperature turns around, so it shrinks steep trends. Its error during failures is about the same as the "no change" baseline. The logistic early warning is the more useful signal. A future step could be a model trained only on trend segments or extra features.
-- Outside weather is a coarse regional value, not measured at your room.
-- This is an early-warning aid, not a certified fire or safety system.
-- The ESP32 sketch uses `setInsecure()` (no certificate check). Load the server root CA for production.
+3. Train the models and create the model evaluation artifacts:
 
-## 7. What I could and could not test
-Tested here: model training, the Flask app with SQLite (ingest, validation, API key, predictions, all five charts, the pages, CSV export) using fake data and a mocked weather response.
-**Not tested here:** the Postgres code path, the live Open-Meteo call (no internet in my environment), a real Render deploy, and the ESP32 sketch on actual hardware. If something fails on first run, send me the error text or the Serial Monitor output.
+   ```bash
+   python ml/train_models.py
+   ```
 
-## 8. Troubleshooting
-| Symptom | Likely cause |
+4. Start the Flask application:
+
+   ```bash
+   python -m backend.app
+   ```
+
+5. Open [http://127.0.0.1:5000](http://127.0.0.1:5000).
+
+To populate the dashboard without an ESP32, open a second terminal and run:
+
+```bash
+python tools/send_fake_data.py --url http://127.0.0.1:5000 --key YOUR_API_KEY --hours 3 --failure
+```
+
+Outside weather requires an internet connection. If weather data is unavailable, the dashboard continues to operate using its fallback behavior.
+
+## Deploy to Render
+
+The included `render.yaml` defines the web service, build command, health-check route and environment variables.
+
+1. Push the repository to GitHub.
+2. In Render, choose **New → Blueprint** and select the repository.
+3. Create a PostgreSQL database (Supabase or Render PostgreSQL can be used) and set its connection string as `DATABASE_URL` on the web service.
+4. Confirm the generated `API_KEY` value in Render and copy it into the ESP32's private local configuration file. Never commit credentials.
+5. Review `WEATHER_LAT`, `WEATHER_LON` and `DISPLAY_TZ` for the deployment location.
+6. Deploy. The configured health endpoint is `/health`.
+
+The service build installs dependencies and trains the models. The application start command is configured in `render.yaml`.
+
+**Persistence note:** A hosted service with ephemeral storage should use PostgreSQL rather than a local SQLite file. Free hosting tiers may sleep when idle, so the first request after inactivity can take longer than usual.
+
+## ESP32 Configuration
+
+The firmware reads its settings from a local `config.h` file. Keep this file out of version control and configure the Wi-Fi credentials, server URL, API key, node ID and sensor selection to match your actual hardware and backend deployment. Install the Arduino libraries referenced by the firmware before compiling for the ESP32 Dev Module.
+
+The firmware's local indicators are intended to continue operating independently of a successful cloud upload. Verify sensor type, pin assignments, alarm thresholds and electrical connections against your assembled hardware before deployment. Do not treat this prototype as a certified life-safety or fire-detection system.
+
+## API
+
+### `POST /api/ingest`
+
+Accepts a JSON reading or a batch of readings. Include the API key in the `X-API-Key` header.
+
+Example request body:
+
+```json
+{
+  "node_id": "rack1",
+  "temp": 24.5,
+  "rh": 52.0,
+  "rssi": -61
+}
+```
+
+The API validates temperature, humidity and optional timestamps before saving the reading.
+
+### Read-only Endpoints
+
+| Endpoint | Description |
 |---|---|
-| `POST ... -> 401` | `API_KEY` in `config.h` differs from Render |
-| `POST ... -> -1` or timeout | Wi-Fi down, wrong `SERVER_URL`, or Render still waking up |
-| Dashboard says "Waiting for data" | ESP32 not posting yet; try `send_fake_data.py` |
-| "Collecting history" message | The model needs about 5 minutes of readings (15 for the full trend) |
-| `/health` shows `"model": false` | Build did not run `python ml/train_models.py` |
-| Charts empty or old | Auto-refresh every 30 s; charts are cached for 15 s |
-| Data vanishes after restarts | You are using SQLite on Render; set `DATABASE_URL` to Postgres |
-| DHT22 NaN | Wiring, missing pull-up (bare sensor), or reading faster than every 2 s |
+| `GET /health` | Application and model availability |
+| `GET /api/latest` | Latest reading, status and prediction |
+| `GET /api/readings?hours=6` | Historical readings for the selected period |
+| `GET /api/export.csv?hours=24` | Download historical readings as CSV |
+| `GET /` | Monitoring dashboard |
+| `GET /model` | Model methodology and evaluation metrics |
 
-## 9. Good next steps
-Telegram/email alerts from the backend, door/leak/smoke sensors, an offline buffer on the ESP32, retraining from your own logged CSV, and Grafana if you want a second dashboard.
+## Machine-Learning Methodology
+
+The project trains two models using simulated environmental time-series data:
+
+- **Linear regression** estimates the change in temperature over the prediction horizon (15 minutes).
+- **Logistic regression** estimates the probability that temperature will cross the configured warning threshold within that horizon.
+
+Features include current temperature and humidity, dew point, recent temperature trends, outside weather and time-of-day information. Training uses a chronological train/validation/test split to avoid randomly mixing future observations into the past. The model page reports test-period metrics and selected diagnostic plots.
+
+## Validation and Limitations
+
+- The training dataset is synthetic. Its evaluation scores do not establish real-world accuracy; performance must be assessed again using representative readings from the deployed environment.
+- Overheat events are relatively uncommon in the simulated test data, so precision and recall can vary with a small number of positive examples.
+- The linear forecast can underreact to sudden temperature changes. The model output is an additional indication, not a replacement for threshold-based monitoring.
+- Outside weather is obtained from a regional forecast service and is not a measurement from the sensor's exact location.
+- The ingestion firmware currently uses `WiFiClientSecure::setInsecure()`, which skips TLS certificate verification. Use a trusted root CA for deployments requiring certificate validation.
+- Hardware behavior, sensor calibration, live Render deployment and database-provider configuration must be verified in the target environment.
+- This is an educational monitoring prototype, not a certified safety, fire-detection or environmental-control system.
+
+## Tests
+
+Run the smoke tests from the repository root:
+
+```bash
+python -m pytest -q
+```
+
+The end-to-end test uses simulated readings and a mocked weather response. It checks ingestion validation, prediction readiness, dashboard rendering, the two dashboard chart endpoints and CSV export. A live cloud deployment and physical hardware are outside the scope of these automated tests.
+
+## License
+
+This project is licensed under the MIT License.
+See the [LICENSE](LICENSE) file for details.
