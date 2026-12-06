@@ -13,6 +13,14 @@
   {% set L = snap.latest %}
   {% set P = snap.pred %}
   {% set W = snap.weather %}
+
+  {% if L.fire %}
+  <section class="status s2">
+    <div class="badge">FIRE ALERT</div>
+    <ul><li>Rapid smoke and heat rise detected by the sensor node. Check the greenhouse now.</li></ul>
+  </section>
+  {% endif %}
+
   <section class="status s{{ st.level }}">
     <div class="badge">{{ st.name }}</div>
     <ul>{% for r in st.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
@@ -29,6 +37,12 @@
       <div class="value">{% if P.ready %}{{ '%.1f' % P.temp_pred }}<small> °C ({{ '%+.1f' % P.delta }})</small>{% else %}<small>warming up</small>{% endif %}</div></div>
     <div class="kpi"><div class="label">Overheat risk</div>
       <div class="value">{% if P.ready %}{{ '%.0f' % (P.p_overheat * 100) }}<small> %</small>{% else %}<small>warming up</small>{% endif %}</div></div>
+    <div class="kpi"><div class="label">Gas / smoke</div>
+      <div class="value">{% if L.gas is not none %}{{ L.gas }}{% else %}<small>n/a</small>{% endif %}</div></div>
+    <div class="kpi"><div class="label">Cooling fan (big)</div>
+      <div class="value">{% if L.fan_cool is not none %}{{ 'ON' if L.fan_cool else 'OFF' }}{% else %}<small>n/a</small>{% endif %}</div></div>
+    <div class="kpi"><div class="label">Exhaust fan (small)</div>
+      <div class="value">{% if L.fan_exh is not none %}{{ 'ON' if L.fan_exh else 'OFF' }}{% else %}<small>n/a</small>{% endif %}</div></div>
   </section>
   {% if not P.ready %}<p class="note">{{ P.message }}</p>{% elif P.message %}<p class="note">{{ P.message }}</p>{% endif %}
 
@@ -51,11 +65,14 @@
     <h2>Latest readings</h2>
     <div class="tablewrap">
     <table>
-      <thead><tr><th>Time</th><th>Temp °C</th><th>RH %</th><th>Dew point °C</th><th>RSSI dBm</th></tr></thead>
+      <thead><tr><th>Time</th><th>Temp °C</th><th>RH %</th><th>Dew point °C</th><th>Gas</th><th>Fans</th><th>RSSI dBm</th></tr></thead>
       <tbody>
       {% for r in recent %}
         <tr><td>{{ r.time }}</td><td>{{ '%.2f' % r.temp }}</td><td>{{ '%.1f' % r.rh }}</td>
-            <td>{{ '%.1f' % r.dew if r.dew is not none else '-' }}</td><td>{{ r.rssi if r.rssi is not none else '-' }}</td></tr>
+            <td>{{ '%.1f' % r.dew if r.dew is not none else '-' }}</td>
+            <td>{{ r.gas if r.gas is not none else '-' }}</td>
+            <td>{% if r.fan_cool is none and r.fan_exh is none %}-{% else %}{{ 'C' if r.fan_cool else '' }}{{ 'E' if r.fan_exh else '' }}{% if not r.fan_cool and not r.fan_exh %}off{% endif %}{% endif %}</td>
+            <td>{{ r.rssi if r.rssi is not none else '-' }}</td></tr>
       {% endfor %}
       </tbody>
     </table>
