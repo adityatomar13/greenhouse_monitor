@@ -1,6 +1,6 @@
 /*
   ZypeXxx (Class G2D): Greenhouse Monitor with fire/smoke detection
-  ESP32 + DHT11 + MQ-2 + I2C LCD + green/red LEDs + buzzer + 2 fans
+  ESP32 + DHT11 + MQ-2 + I2C LCD + green/red LEDs + buzzer + 2 fans (via relays)
 
   Logic:
    - Exhaust fan (small): ON when humidity is high OR a little gas/smoke is found,
@@ -16,7 +16,11 @@
   Board: ESP32 Dev Module (arduino-esp32 core 2.x)
   Wiring: DHT11 data -> GPIO 4 | LCD SDA -> GPIO 21, SCL -> GPIO 22
           MQ-2 AO -> GPIO 34 (through a voltage divider!) | MQ-2 VCC -> VIN (5V), GND -> GND
-          Cooling fan -> GPIO 26 | Exhaust fan -> GPIO 27
+          Cooling fan relay IN -> GPIO 26 | Exhaust fan relay IN -> GPIO 27
+          Both relays are LOW-LEVEL TRIGGER, powered from 5V.
+          Relay ON  = pin driven LOW.
+          Relay OFF = pin released (INPUT), so the module's pull-up lifts it to 5V.
+          Wire each fan on the relay's NO (normally open) terminal.
 */
 #include <WiFi.h>
 #include <HTTPClient.h>
@@ -44,9 +48,8 @@ const int TEAM_N = sizeof(TEAM) / sizeof(TEAM[0]);
 #define DHTPIN         4
 #define DHTTYPE        DHT11
 #define PIN_MQ2        34      // ADC1 pin (input only), works together with Wi-Fi
-#define PIN_FAN_COOL   26      // big fan: cools when temperature is high
-#define PIN_FAN_EXH    27      // small fan: exhaust (humidity / gas / fire)
-#define FAN_ACTIVE_LOW false   // fans driven directly from the GPIO (HIGH = ON)
+#define PIN_FAN_COOL   32   // big fan relay: cools when temperature is high
+#define PIN_FAN_EXH    27      // small fan relay: exhaust (humidity / gas / fire)
 
 // ================================================================== buzzer type
 #define BUZZER_PASSIVE true    // true = passive buzzer (plays notes), false = active (beeps only)
@@ -55,13 +58,13 @@ const int ALARM_TONE_HZ = 2000;
 
 // ================================================================== limits
 // Alarm limits (red LED + buzzer when outside)
-const float GH_TEMP_MIN = 18.0;   // Â°C
-const float GH_TEMP_MAX = 27.0;   // Â°C
+const float GH_TEMP_MIN = 18.0;   // deg C
+const float GH_TEMP_MAX = 27.0;   // deg C
 const float GH_RH_MIN   = 40.0;   // %
 const float GH_RH_MAX   = 75.0;   // %
 
 // Fan thresholds (ON/OFF gap = hysteresis, stops rapid switching)
-const float FAN_COOL_TEMP_ON = 26.0;   // Â°C  big fan
+const float FAN_COOL_TEMP_ON = 26.0;   // deg C  big fan
 const float FAN_COOL_TEMP_OFF = 24.0;
 const float FAN_EXH_RH_ON    = 70.0;   // %   exhaust fan
 const float FAN_EXH_RH_OFF   = 65.0;
@@ -72,9 +75,9 @@ const int GAS_LITTLE_OFF = 80;     // settled -> exhaust OFF
 const int GAS_FIRE_ABS   = 1200;   // very high gas: fire if it is also hot
 
 // Fire detection
-const float FIRE_TEMP_RISE = 2.0;   // Â°C rise within ~20 s counts as "rapid" (DHT11 is slow)
+const float FIRE_TEMP_RISE = 2.0;   // deg C rise within ~20 s counts as "rapid" (DHT11 is slow)
 const int   FIRE_GAS_RISE  = 300;   // gas counts rise within ~20 s counts as "rapid"
-const float FIRE_TEMP_ABS  = 40.0;  // Â°C, used with GAS_FIRE_ABS
+const float FIRE_TEMP_ABS  = 40.0;  // deg C, used with GAS_FIRE_ABS
 const unsigned long FIRE_CLEAR_MS = 60UL * 1000UL;  // calm for this long to clear the alert
 
 // Timing
@@ -130,7 +133,7 @@ BLYNK_WRITE(V10) {
     testBuzzer = false;
 
     // Reset app switches
-    Blynk.virtualWrite(V5, 0);
+    Blynk.virtualWrite(V18, 0);
     Blynk.virtualWrite(V6, 0);
     Blynk.virtualWrite(V7, 0);
     Blynk.virtualWrite(V8, 0);
@@ -141,7 +144,7 @@ BLYNK_WRITE(V10) {
                 testingMode ? "ON" : "OFF");
 }
 
-BLYNK_WRITE(V5) {
+BLYNK_WRITE(V18) {
   testCoolFan = param.asInt() == 1;
 }
 
@@ -172,7 +175,7 @@ BLYNK_CONNECTED() {
   testBuzzer = false;
 
   Blynk.virtualWrite(V10, 0);
-  Blynk.virtualWrite(V5, 0);
+  Blynk.virtualWrite(V18, 0);
   Blynk.virtualWrite(V6, 0);
   Blynk.virtualWrite(V7, 0);
   Blynk.virtualWrite(V8, 0);
@@ -226,9 +229,9 @@ void updateDisplay(bool dhtOk, float t, float h, int gas, const char *status, bo
     return;
   }
   if (testingMode) {
-  lcdShowC("PRIVATE MODE", "TESTING ACTIVE");
-  return;
-}
+    lcdShowC("PRIVATE MODE", "TESTING ACTIVE");
+    return;
+  }
 
   int page = (millis() / 4000) % 3;
   if (page == 0) {
@@ -245,15 +248,32 @@ void updateDisplay(bool dhtOk, float t, float h, int gas, const char *status, bo
 }
 
 // ================================================================== outputs
-void writeFan(int pin, bool on) {
-  digitalWrite(pin, (on != FAN_ACTIVE_LOW) ? HIGH : LOW);
+// Low-level-trigger relay on an ESP32 (3.3V logic, relay powered from 5V):
+//   ON  = drive the pin LOW
+//   OFF = release the pin (INPUT) so the module's own pull-up takes it to 5V
+// Both relay boards are low-level trigger (tested), so both use this method.
+// COOL_ACTIVE_HIGH is kept only in case the cooling board is ever swapped.
+#define COOL_ACTIVE_HIGH false
+
+void writeFan(int pin, bool on, bool activeHigh) {
+  if (activeHigh) {
+    pinMode(pin, OUTPUT);
+    digitalWrite(pin, on ? HIGH : LOW);
+  } else {
+    if (on) {
+      pinMode(pin, OUTPUT);
+      digitalWrite(pin, LOW);
+    } else {
+      pinMode(pin, INPUT);
+    }
+  }
 }
 
 void setFans(bool cool, bool exh) {
   fanCoolOn = cool;
   fanExhOn = exh;
-  writeFan(PIN_FAN_COOL, cool);
-  writeFan(PIN_FAN_EXH, exh);
+  writeFan(PIN_FAN_COOL, cool, COOL_ACTIVE_HIGH);
+  writeFan(PIN_FAN_EXH,  exh,  false);
 }
 
 // ---- buzzer: passive = PWM tone, active = plain HIGH/LOW
@@ -363,7 +383,7 @@ void showIntro() {
 }
 
 void initSequence() {
-  // 1. outputs self-test
+  // 1. outputs self-test (LEDs + buzzer only; relays/fans stay OFF)
   lcdShow("Initializing...", "Alarm self-test");
   setAlarmOutputs(true, true);
   delay(300);
@@ -459,6 +479,7 @@ bool postReading(float t, float h) {
   http.end();
   return code == 200;
 }
+
 void updateBlynkDashboard(bool dhtOk, float t, float h) {
 
   if (!Blynk.connected()) return;
@@ -539,41 +560,42 @@ void controlCycle() {
     tempHigh = false;
     humHigh = false;
   }
+
   bool wantCool;
-bool wantExh;
+  bool wantExh;
 
-if (testingMode) {
-  wantCool = testCoolFan;
-  wantExh = testExhFan;
-} else {
-  wantCool = tempHigh;
-  wantExh = humHigh || gasElevated;
-}
+  if (testingMode) {
+    wantCool = testCoolFan;
+    wantExh = testExhFan;
+  } else {
+    wantCool = tempHigh;
+    wantExh = humHigh || gasElevated;
+  }
 
-// Fire safety always overrides manual controls.
-if (fireActive) {
-  wantCool = false;
-  wantExh = true;
-}
+  // Fire safety always overrides manual controls.
+  if (fireActive) {
+    wantCool = false;
+    wantExh = true;
+  }
 
-setFans(wantCool, wantExh);
+  setFans(wantCool, wantExh);
 
   // ---- alarm
   bool rangeAlarm = !dhtOk || t > GH_TEMP_MAX || t < GH_TEMP_MIN || h > GH_RH_MAX || h < GH_RH_MIN;
   bool alarm = fireActive || rangeAlarm;
 
-if (fireActive) {
-  setAlarmOutputs(false, true);
-}
-else if (testingMode) {
-  digitalWrite(PIN_LED_OK, testGreenLED);
-  digitalWrite(PIN_LED_CRIT, testRedLED);
+  if (fireActive) {
+    setAlarmOutputs(false, true);
+  }
+  else if (testingMode) {
+    digitalWrite(PIN_LED_OK, testGreenLED);
+    digitalWrite(PIN_LED_CRIT, testRedLED);
 
-  buzzerTone(testBuzzer ? ALARM_TONE_HZ : 0);
-}
-else {
-  setAlarmOutputs(!alarm, alarm);
-}
+    buzzerTone(testBuzzer ? ALARM_TONE_HZ : 0);
+  }
+  else {
+    setAlarmOutputs(!alarm, alarm);
+  }
 
   // ---- LCD
   const char *status = "ALL OK";
@@ -600,11 +622,7 @@ else {
 
 // ================================================================== Arduino
 void setup() {
-  // fans OFF before anything else
-  writeFan(PIN_FAN_COOL, false);
-  writeFan(PIN_FAN_EXH, false);
-  pinMode(PIN_FAN_COOL, OUTPUT);
-  pinMode(PIN_FAN_EXH, OUTPUT);
+  // Relays OFF before anything else (each board type has its own OFF level).
   setFans(false, false);
 
   Serial.begin(115200);
@@ -633,6 +651,7 @@ void setup() {
   lastRead = millis() - READ_INTERVAL_MS;
   lastSend = millis() - SEND_INTERVAL_MS;
 }
+
 void loop() {
 
   keepWifiAlive();
@@ -683,5 +702,5 @@ void loop() {
   }
 
   delay(50);
-  
+
 }
