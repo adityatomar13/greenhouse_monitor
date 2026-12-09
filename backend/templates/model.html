@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Model · Server Room Monitor{% endblock %}
+{% block title %}Model · IoT based Green House Monitoring and Automation{% endblock %}
 {% block content %}
 <section class="card wide">
   <h2>How the models work</h2>
@@ -8,7 +8,7 @@
      {{ '%.0f' % cfg.TEMP_WARN_HIGH }} °C within 15 minutes. Both use the current temperature, humidity, dew point,
      the temperature trend over the last 5 and 15 minutes, the outside weather, and the time of day.
      The models only add an early warning; the fixed thresholds always apply.</p>
-  <p class="note">The models are trained on <b>synthetic</b> data from a simulated server room. Scores on synthetic data
+  <p class="note">The models are trained on <b>synthetic</b> data from a simulated green house. Scores on synthetic data
      are optimistic. Real logged data from your room will be harder.</p>
 </section>
 
