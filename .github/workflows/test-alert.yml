@@ -1,0 +1,24 @@
+name: Test fire alert
+on: workflow_dispatch        # manual button only
+
+jobs:
+  fire:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - name: Send fake fire alert
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ 9218806129:AAFR-5KEudxv0L5nCY1q_T4KmVqOcmqy9Q4 }}
+          TELEGRAM_CHAT_ID: ${{ 6636928914 }}
+        run: |
+          python -c "
+          import time
+          from backend import alerts
+          alerts.check({'node_id':'test','ts':time.time(),'temp':30.0,'rh':50.0,'gas':900,'fire':1},
+                       {'level':2,'reasons':['FIRE ALERT: test from GitHub']})
+          time.sleep(5)
+          "
