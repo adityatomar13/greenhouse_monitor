@@ -10,15 +10,21 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt
-      - name: Send fake fire alert
+      - name: Send fake fire alert (Telegram + email)
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SMTP_HOST: smtp.gmail.com
+          SMTP_PORT: "587"
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_FROM: ${{ secrets.SMTP_USER }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
         run: |
           python -c "
           import time
           from backend import alerts
           alerts.check({'node_id':'test','ts':time.time(),'temp':30.0,'rh':50.0,'gas':900,'fire':1},
                        {'level':2,'reasons':['FIRE ALERT: test from GitHub']})
-          time.sleep(5)
+          time.sleep(10)
           "
