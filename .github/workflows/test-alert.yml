@@ -12,8 +12,8 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Send fake fire alert
         env:
-          TELEGRAM_BOT_TOKEN: ${{ 9218806129:AAFR-5KEudxv0L5nCY1q_T4KmVqOcmqy9Q4 }}
-          TELEGRAM_CHAT_ID: ${{ 6636928914 }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           python -c "
           import time
