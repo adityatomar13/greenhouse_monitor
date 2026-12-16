@@ -2,8 +2,8 @@ name: Daily greenhouse summary
 
 on:
   schedule:
-    - cron: "30 15 * * *"   # 15:30 UTC = 21:00 IST. GitHub may delay this by a few minutes.
-  workflow_dispatch: {}      # lets you run it manually from the Actions tab
+    - cron: "30 15 * * *"   # 15:30 UTC = 21:00 IST
+  workflow_dispatch: {}
 
 jobs:
   report:
@@ -17,14 +17,14 @@ jobs:
       - name: Send daily summary
         run: python tools/daily_report.py
         env:
-          APP_URL: ${{ 'https://greenhouse-monitor-jzbq.onrender.com' }}
-          DASHBOARD_PASSWORD: ${{ I'mtommy@13  }}
+          APP_URL: ${{ secrets.APP_URL }}
+          DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
           DISPLAY_TZ: Asia/Kolkata
-          SMTP_HOST: ${{ smtp.gmail.com }}
-          SMTP_PORT: ${{ 587 }}
-          SMTP_USER: ${{ ZypeXxx.notification@gmail.com }}
-          SMTP_PASSWORD: ${{ mtfy qcws pjkm kjpa }}
-          EMAIL_FROM: ${{ ZypeXxx.notification@gmail.com }}
-          EMAIL_TO: ${{ adityatomar.connect@gmail.com , gupta02harshita07@gmail.com}}
-          TELEGRAM_BOT_TOKEN: ${{9218806129:AAFR-5KEudxv0L5nCY1q_T4KmVqOcmqy9Q4}}
-          TELEGRAM_CHAT_ID: ${{ 846515152 }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
