@@ -17,7 +17,7 @@ jobs:
       - name: Send daily summary
         run: python tools/daily_report.py
         env:
-          APP_URL: ${{ https://greenhouse-monitor-jzbq.onrender.com }}
+          APP_URL: ${{ 'https://greenhouse-monitor-jzbq.onrender.com' }}
           DASHBOARD_PASSWORD: ${{ I'mtommy@13  }}
           DISPLAY_TZ: Asia/Kolkata
           SMTP_HOST: ${{ smtp.gmail.com }}
