@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from flask import Flask, Response, abort, jsonify, render_template, request
 
-from . import charts, config, db, ml_service, weather
+from . import alerts, charts, config, db, ml_service, weather
 from .features import dew_point
 
 app = Flask(__name__)
@@ -178,15 +178,23 @@ def ingest():
     if len(items) > 500:
         return jsonify(error="max 500 readings per request"), 400
     now, saved = time.time(), 0
+    newest = {}                              # node_id -> newest reading in this request
     try:
         for item in items:
             node, ts, temp, rh, dp, rssi, extra = _clean_reading(item, now)
             saved += db.insert_reading(node, ts, temp, rh, dp, rssi, **extra) or 0
+            if node not in newest or ts >= newest[node]["ts"]:
+                newest[node] = {"node_id": node, "ts": ts, "temp": temp, "rh": rh, "dew_point": dp, **extra}
     except ValueError as e:
         return jsonify(error=str(e), saved=saved), 400
     if now - _last_prune[0] > 3600:          # delete old rows at most once an hour
         _last_prune[0] = now
         db.prune(config.RETENTION_DAYS)
+    for reading in newest.values():
+        try:                                 # an alert problem must never fail the upload
+            alerts.check(reading, assess(reading, None, now))
+        except Exception:
+            app.logger.exception("Alert check failed")
     return jsonify(ok=True, saved=saved)
 
 
