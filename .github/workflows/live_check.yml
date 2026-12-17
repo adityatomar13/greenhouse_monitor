@@ -1,0 +1,24 @@
+name: Live health check
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install requests
+      - name: Check deployed app and report to Blynk
+        run: python tools/blynk_check.py live
+        env:
+          BLYNK_AUTH_TOKEN: ${{ secrets.BLYNK_AUTH_TOKEN }}
+          BLYNK_SERVER: ${{ secrets.BLYNK_SERVER }}
+          APP_URL: ${{ secrets.APP_URL }}
+          DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
