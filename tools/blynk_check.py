@@ -1,7 +1,7 @@
 """Feature checks, grouped by name prefix so tools/blynk_check.py can report each group."""
 import time
 
-from test_smoke import H, client  # noqa: F401  (reuse the fixture)
+from tests.test_smoke import H, client  # noqa: F401  (reuse the fixture)
 
 
 def _send(client, node, **values):
