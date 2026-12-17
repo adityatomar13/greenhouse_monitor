@@ -1,0 +1,25 @@
+name: Feature tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - run: python ml/train_models.py
+      - name: Test features and report to Blynk
+        run: python tools/blynk_check.py tests
+        env:
+          BLYNK_AUTH_TOKEN: ${{ secrets.BLYNK_AUTH_TOKEN }}
+          BLYNK_SERVER: ${{ secrets.BLYNK_SERVER }}
+
