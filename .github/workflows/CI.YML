@@ -1,0 +1,23 @@
+name: CI
+
+# Runs the smoke tests (ingest validation, ML readiness, dashboard, charts, CSV export)
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt pytest
+      - name: Train models
+        run: python ml/train_models.py
+      - name: Smoke tests
+        run: python -m pytest -q
