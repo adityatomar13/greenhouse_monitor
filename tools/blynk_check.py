@@ -1,45 +1,81 @@
-"""Feature checks, grouped by name prefix so tools/blynk_check.py can report each group."""
+"""Run feature checks and show the results in the Blynk app.
+
+  python tools/blynk_check.py tests   # code checks (needs trained models)
+  python tools/blynk_check.py live    # checks the deployed app and sensor
+
+Env: BLYNK_AUTH_TOKEN, BLYNK_SERVER (default blynk.cloud), APP_URL, DASHBOARD_PASSWORD
+"""
+import os
+import subprocess
+import sys
 import time
 
-from tests.test_smoke import H, client  # noqa: F401  (reuse the fixture)
+import requests
+
+# pin -> (label, pytest -k expression)
+TESTS = {
+    "V20": ("API", "test_api or test_auth"),
+    "V21": ("Alerts", "test_alert"),
+    "V22": ("ML + dashboard", "test_end_to_end"),
+}
 
 
-def _send(client, node, **values):
-    body = {"node_id": node, "temp": 23.0, "rh": 50.0, **values}
-    r = client.post("/api/ingest", headers=H, json=body)
-    assert r.status_code == 200, r.get_json()
+def run_tests():
+    results = {}
+    for pin, (label, expr) in TESTS.items():
+        code = subprocess.call([sys.executable, "-m", "pytest", "-q", "tests", "-k", expr])
+        results[pin] = (label, code == 0)
+    return results
 
 
-def _status(client, node):
-    return client.get(f"/api/latest?node={node}").get_json()["status"]
+def get(path):
+    auth = None
+    if os.getenv("DASHBOARD_PASSWORD"):
+        auth = (os.getenv("DASHBOARD_USER") or "admin", os.environ["DASHBOARD_PASSWORD"])
+    r = requests.get(os.environ["APP_URL"].rstrip("/") + path, auth=auth, timeout=120)
+    r.raise_for_status()
+    return r
 
 
-def test_api_saves_sensor_fields(client):
-    _send(client, "n1", gas=42, fan_cool=1, fan_exh=0, fire=0)
-    r = client.get("/api/latest?node=n1").get_json()["reading"]
-    assert (r["gas"], r["fan_cool"], r["fan_exh"], r["fire"]) == (42, 1, 0, 0)
+def passes(check):
+    try:
+        return bool(check())
+    except Exception as e:  # noqa: BLE001
+        print("check failed:", type(e).__name__, e)
+        return False
 
 
-def test_api_rejects_wrong_key(client):
-    r = client.post("/api/ingest", headers={"X-API-Key": "wrong"}, json={"temp": 23, "rh": 50})
-    assert r.status_code == 401
+def run_live():
+    server = passes(lambda: get("/health").json()["ok"]
+                    and get("/").ok and get("/chart/temperature.png").content[:4] == b"\x89PNG"
+                    and get("/api/export.csv").text.startswith("time_local"))
+    sensor = passes(lambda: time.time() - get("/api/latest").json()["reading"]["ts"] < 180)
+    return {"V23": ("Server", server), "V24": ("Sensor data", sensor)}
 
 
-def test_alert_fire_is_critical(client):
-    _send(client, "fire", fire=1, gas=1500)
-    assert _status(client, "fire")["name"] == "CRITICAL"
+def send_to_blynk(mode, results):
+    token = os.getenv("BLYNK_AUTH_TOKEN")
+    if not token:
+        print("BLYNK_AUTH_TOKEN not set, skipping Blynk update")
+        return
+    failed = [label for label, ok in results.values() if not ok]
+    text = f"{mode}: " + ("all passed" if not failed else "FAILED " + ", ".join(failed))
+    params = {"token": token, "V25" if mode == "tests" else "V26": text}
+    params.update({pin: int(ok) for pin, (_, ok) in results.items()})
+    server = os.getenv("BLYNK_SERVER") or "blynk.cloud"
+    r = requests.get(f"https://{server}/external/api/batch/update", params=params, timeout=30)
+    # don't print the URL: it contains the token
+    if r.status_code != 200:
+        sys.exit(f"Blynk update failed: {r.status_code} {r.text[:200]}")
+    print("Sent to Blynk:", text)
 
 
-def test_alert_gas_warns(client):
-    _send(client, "gas", gas=300)
-    assert any("Smoke/gas" in x for x in _status(client, "gas")["reasons"])
-
-
-def test_alert_high_temperature_is_critical(client):
-    _send(client, "hot", temp=35)
-    assert _status(client, "hot")["name"] == "CRITICAL"
-
-
-def test_alert_silent_node(client):
-    _send(client, "old", ts=time.time() - 600)
-    assert any("silent" in x for x in _status(client, "old")["reasons"])
+if __name__ == "__main__":
+    mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    if mode not in ("tests", "live"):
+        sys.exit("usage: blynk_check.py tests|live")
+    results = run_tests() if mode == "tests" else run_live()
+    for label, ok in results.values():
+        print(("PASS " if ok else "FAIL ") + label)
+    send_to_blynk(mode, results)
+    sys.exit(0 if all(ok for _, ok in results.values()) else 1)
